@@ -1,0 +1,1368 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>车辆精细化管控 - 开闸方式管控Demo</title>
+  <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    * { font-family: "PingFang SC", -apple-system, BlinkMacSystemFont, "Microsoft YaHei", sans-serif; }
+    .dropdown-menu { max-height: 240px; overflow-y: auto; }
+  </style>
+</head>
+<body class="bg-slate-100 min-h-screen">
+  <div id="root"></div>
+
+  <script type="text/babel">
+const { useState, useEffect, useMemo, useRef } = React;
+
+// ==================== 数据定义 ====================
+const VEHICLE_TYPES = ['全部', '机动车', '非机动车'];
+const GATE_ACTIONS = ['自动', '确认', '禁止'];
+const GATE_KINDS = ['A+B闸', 'A闸', 'B闸'];
+
+const IDENTITY_BY_TYPE = {
+  '全部': ['临时车', '月卡', '固定临时车', '线上运营车辆', '月转临', '分时段月转临', '月卡过期转固定临时', '访客', '访客转临时', '代扣', '月卡车无车位转临', '无牌车', '月卡车无车位转固定临时车', '储值卡车辆', '储时卡车辆', '储时卡扣费失败转临时车', '储时卡扣费余额不足转临时车', '临时非机动车', '月卡非机动车'],
+  '机动车': ['临时车', '月卡', '固定临时车', '线上运营车辆', '月转临', '分时段月转临', '月卡过期转固定临时', '访客', '访客转临时', '代扣', '月卡车无车位转临', '无牌车', '月卡车无车位转固定临时车', '储值卡车辆', '储时卡车辆', '储时卡扣费失败转临时车', '储时卡扣费余额不足转临时车'],
+  '非机动车': ['临时非机动车', '月卡非机动车'],
+};
+
+const PACKAGE_IDENTITIES = ['储时卡车辆', '临时车', '固定临时车', '月卡', '储值卡车辆', '访客'];
+
+const PACKAGES_BY_IDENTITY = {
+  '临时车': ['临时车套餐A', '临时车套餐B', '临时车套餐C'],
+  '储时卡车辆': ['储值卡套餐1', '储值卡套餐2', '储值卡套餐3', '储值卡套餐4', '储值卡套餐5'],
+  '固定临时车': ['固定临时套餐A', '固定临时套餐B'],
+  '月卡': ['月卡套餐A', '月卡套餐B', '月卡套餐C', '月卡套餐D', '月卡套餐E', '月卡套餐F', '月卡套餐G', '月卡套餐H'],
+  '储值卡车辆': ['储值卡套餐1', '储值卡套餐2', '储值卡套餐3', '储值卡套餐4', '储值卡套餐5'],
+  '访客': ['访客套餐', 'VIP访客套餐', '临时访客套餐', '长期访客套餐'],
+};
+
+const COLOR_OPTIONS = [
+  { value: '全部', label: '全部', hex: '#94A3B8' },
+  { value: '蓝', label: '蓝色', hex: '#4080FF' },
+  { value: '绿', label: '绿色', hex: '#00B42A' },
+  { value: '黄', label: '黄色', hex: '#FADC19' },
+  { value: '白', label: '白色', hex: '#E5E6EB' },
+  { value: '黑', label: '黑色', hex: '#1D2129' },
+  { value: '特殊', label: '特殊车牌', hex: '#FF7D00' },
+];
+
+const CHANNEL_OPTIONS = [
+  '大车场入口', '大车场出口', '大车场东门', '大车场西门',
+  '小车场入口', '小车场出口', '小车场南门', '小车场北门',
+  '地下车库入口A', '地下车库入口B', '地下车库出口A', '地下车库出口B',
+  '东门入口', '东门出口', '西门入口', '西门出口',
+  '北门入口', '北门出口', '南门入口', '南门出口',
+  'VIP通道入口', 'VIP通道出口', '访客通道', '货运通道',
+];
+
+const PARKING_LOTS = [
+  { id: 'p1', name: '商业广场停车场' },
+  { id: 'p2', name: '写字楼A座停车场' },
+  { id: 'p3', name: '住宅小区停车场' },
+  { id: 'p4', name: '购物中心地下停车场' },
+  { id: 'p5', name: '医院停车场' },
+];
+
+const WEEKDAYS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+
+const SAMPLE_RULES = [
+  {
+    id: '1', parkingId: 'p1', parkingName: '商业广场停车场',
+    vehicleType: '全部', vehicleIdentity: ['月卡', '访客', '临时车', '固定临时车'],
+    packages: { '月卡': ['月卡套餐A', '月卡套餐B'], '访客': ['访客套餐', 'VIP访客套餐'] },
+    channels: ['大车场入口', '大车场出口', '小车场入口'],
+    colors: ['全部'],
+    timeSlots: [{ weekdays: ['周一','周二','周三','周四','周五','周六','周日'], startTime: '08:00', endTime: '22:00', gateAction: '确认' }],
+    gateAction: '确认',
+    enabled: true
+  },
+  {
+    id: '2', parkingId: 'p1', parkingName: '商业广场停车场',
+    vehicleType: '机动车', vehicleIdentity: ['临时车'],
+    packages: {},
+    channels: ['大车场入口', '大车场出口'],
+    colors: ['蓝', '绿'],
+    timeSlots: [
+      { weekdays: ['周一','周二','周三','周四','周五','周六','周日'], startTime: '08:00', endTime: '22:00', gateAction: '禁止' },
+      { weekdays: ['周一','周二','周三','周四','周五','周六','周日'], startTime: '22:00', endTime: '08:00', gateAction: '禁止' },
+    ],
+    gateAction: '禁止',
+    enabled: true
+  },
+  {
+    id: '3', parkingId: 'p2', parkingName: '写字楼A座停车场',
+    vehicleType: '非机动车', vehicleIdentity: ['月卡非机动车'],
+    packages: {},
+    channels: ['北门入口'],
+    colors: [],
+    timeSlots: [{ weekdays: ['周一','周二','周三','周四','周五'], startTime: '07:00', endTime: '21:00', gateAction: '自动' }],
+    gateAction: '自动',
+    enabled: false
+  },
+];
+
+function formatWeekdays(weekdays) {
+  if (!weekdays || weekdays.length === 0) return '';
+  if (weekdays.length === 7) return '每天';
+  if (weekdays.includes('周一') && weekdays.includes('周二') && weekdays.includes('周三') &&
+      weekdays.includes('周四') && weekdays.includes('周五') && !weekdays.includes('周六') && !weekdays.includes('周日')) {
+    return '工作日';
+  }
+  return weekdays.join('、');
+}
+
+function formatTimeSlots(slots) {
+  if (!slots || slots.length === 0) return '全时段';
+  return slots.map(s => `${formatWeekdays(s.weekdays)} ${s.startTime}-${s.endTime}`).join('；');
+}
+
+// Toast
+function Toast({ message, type, onClose }) {
+  useEffect(() => {
+    const timer = setTimeout(onClose, 3000);
+    return () => clearTimeout(timer);
+  }, [onClose]);
+
+  return (
+    <div style={{position: 'fixed', top: 16, right: 16, zIndex: 50, background: 'white', padding: '12px 16px', borderRadius: 8, border: '1px solid #e5e7eb', boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)', display: 'flex', alignItems: 'center', gap: 12}}>
+      <span style={{fontSize: 14, color: '#374151'}}>{message}</span>
+      <button onClick={onClose} style={{color: '#9ca3af'}}>X</button>
+    </div>
+  );
+}
+
+// Modal
+function Modal({ open, onClose, title, children }) {
+  if (!open) return null;
+  return (
+    <div style={{position: 'fixed', inset: 0, zIndex: 40, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, background: 'rgba(0,0,0,0.4)'}} onClick={onClose}>
+      <div style={{background: 'white', borderRadius: 12, width: '100%', maxWidth: 768, maxHeight: '90vh', overflow: 'auto'}} onClick={e => e.stopPropagation()}>
+        <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px 24px', borderBottom: '1px solid #f3f4f6'}}>
+          <h3 style={{fontSize: 18, fontWeight: 600, margin: 0}}>{title}</h3>
+          <button onClick={onClose} style={{width: 32, height: 32, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 8, color: '#9ca3af'}}>X</button>
+        </div>
+        <div style={{padding: 24}}>{children}</div>
+      </div>
+    </div>
+  );
+}
+
+// ConfirmDialog - 删除确认弹窗
+function ConfirmDialog({ open, title, message, onConfirm, onCancel }) {
+  if (!open) return null;
+  return (
+    <div style={{position: 'fixed', inset: 0, zIndex: 50, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, background: 'rgba(0,0,0,0.4)'}} onClick={onCancel}>
+      <div style={{background: 'white', borderRadius: 12, width: '100%', maxWidth: 400, overflow: 'hidden'}} onClick={e => e.stopPropagation()}>
+        <div style={{padding: '20px 24px', borderBottom: '1px solid #f3f4f6'}}>
+          <h3 style={{fontSize: 16, fontWeight: 600, margin: 0, color: '#111827'}}>{title}</h3>
+        </div>
+        <div style={{padding: '16px 24px'}}>
+          <p style={{fontSize: 14, color: '#6b7280', margin: 0}}>{message}</p>
+        </div>
+        <div style={{display: 'flex', justifyContent: 'flex-end', gap: 12, padding: '16px 24px', borderTop: '1px solid #f3f4f6', background: '#f9fafb'}}>
+          <button onClick={onCancel} style={{padding: '8px 16px', borderRadius: 8, border: '1px solid #d1d5db', background: 'white', color: '#374151', fontSize: 14, cursor: 'pointer'}}>取消</button>
+          <button onClick={onConfirm} style={{padding: '8px 16px', borderRadius: 8, border: 'none', background: '#ef4444', color: 'white', fontSize: 14, cursor: 'pointer'}}>删除</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// MultiSelectDropdown
+function MultiSelectDropdown({ label, options, value, onChange, placeholder, required, error }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+
+  // 只在外部传入 error 且 required 且 value 为空时显示错误
+  const displayError = required && value.length === 0 && error;
+
+  useEffect(() => {
+    const handleClick = (e) => {
+      if (ref.current && !ref.current.contains(e.target)) setOpen(false);
+    };
+    document.addEventListener('mousedown', handleClick);
+    return () => document.removeEventListener('mousedown', handleClick);
+  }, []);
+
+  const toggleOption = (opt) => {
+    if (value.includes(opt)) {
+      onChange(value.filter(v => v !== opt));
+    } else {
+      onChange([...value, opt]);
+    }
+  };
+
+  const selectAll = () => {
+    onChange([...options]);
+  };
+
+  const clearAll = () => {
+    onChange([]);
+  };
+
+  // 显示选中的通道名称（限制显示数量，超出用标签显示数量）
+  const getDisplayText = () => {
+    if (value.length === 0) return placeholder;
+    if (value.length === options.length) return '全部';
+    return value.join('、');
+  };
+
+  const maxShow = 2;
+  const extraCount = value.length > maxShow ? value.length - maxShow : 0;
+
+  return (
+    <div ref={ref} style={{position: 'relative'}}>
+      {label && (
+        <label style={{display: 'block', fontSize: 14, fontWeight: 500, color: '#374151', marginBottom: 8}}>
+          {label}{required && <span style={{color: '#ef4444', marginLeft: 4}}>*</span>}
+        </label>
+      )}
+      <button type="button" onClick={() => setOpen(!open)}
+        style={{width: '100%', minHeight: 40, padding: '8px 12px', borderRadius: 8, border: `1px solid ${displayError ? '#ef4444' : '#e5e7eb'}`, background: 'white', textAlign: 'left', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, cursor: 'pointer'}}>
+        <div style={{display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden', flex: 1}}>
+          <span style={{color: value.length ? '#111827' : '#9ca3af', fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>{value.slice(0, maxShow).join('、')}</span>
+          {extraCount > 0 && (
+            <span style={{padding: '2px 8px', borderRadius: 10, background: '#3b82f6', color: 'white', fontSize: 12, flexShrink: 0}}>+{extraCount}</span>
+          )}
+        </div>
+        <span style={{display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0}}>
+          {value.length > 0 && <span onClick={(e) => { e.stopPropagation(); clearAll(); }} style={{fontSize: 12, color: '#3b82f6'}}>清空</span>}
+          <svg style={{width: 16, height: 16, color: '#9ca3af', transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s'}} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"/></svg>
+        </span>
+      </button>
+      {displayError && (
+        <p style={{fontSize: 12, color: '#ef4444', marginTop: 4}}>{error || '请至少选择一个通道'}</p>
+      )}
+      {open && (
+        <div style={{position: 'absolute', zIndex: 50, width: '100%', marginTop: 4, background: 'white', borderRadius: 8, border: '1px solid #e5e7eb', boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.1)', overflow: 'hidden'}}>
+          <div style={{padding: '8px 12px', borderBottom: '1px solid #f3f4f6', display: 'flex', justifyContent: 'space-between'}}>
+            <button onClick={selectAll} style={{fontSize: 12, color: '#3b82f6'}}>全选</button>
+            <button onClick={clearAll} style={{fontSize: 12, color: '#9ca3af'}}>清空</button>
+          </div>
+          <div className="dropdown-menu">
+            {options.map(opt => (
+              <label key={opt} style={{display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', cursor: 'pointer'}}>
+                <input type="checkbox" checked={value.includes(opt)} onChange={() => toggleOption(opt)} style={{width: 16, height: 16, borderRadius: 4, accentColor: '#3b82f6'}} />
+                <span style={{fontSize: 14, color: '#374151'}}>{opt}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// TimeSlotConfig - 每个时段独立选择开闸方式
+function TimeSlotConfig({ value, onChange, hasTimeSlots, gateAction, onGateActionChange, channels, vehicleIdentity }) {
+  const [selectedSlot, setSelectedSlot] = useState(0);
+
+  // 检查是否需要禁用"确认开闸"
+  const hasExitChannel = channels?.some(ch => ch.includes('出口'));
+  const hasRestrictedIdentity = vehicleIdentity?.some(id =>
+    id.includes('储值卡') || id.includes('储时卡') || id.includes('代扣')
+  );
+  const isConfirmDisabled = hasExitChannel && hasRestrictedIdentity;
+
+  // 监听时段数量变化，重置选中状态
+  useEffect(() => {
+    if (value.length > 0 && selectedSlot >= value.length) {
+      setSelectedSlot(value.length - 1);
+    }
+  }, [value.length]);
+
+  const addFirstSlot = () => {
+    onChange([{
+      weekdays: ['周一','周二','周三','周四','周五','周六','周日'],
+      startTime: '08:00',
+      endTime: '22:00',
+      gateAction: '确认'
+    }]);
+    onGateActionChange(null); // 隐藏全局开闸方式
+  };
+
+  const addMoreSlot = () => {
+    const lastSlot = value[value.length - 1];
+    const slots = [...value];
+    // 自动补全互补时段
+    if (lastSlot && (lastSlot.startTime !== '00:00' || lastSlot.endTime !== '23:59')) {
+      const hasComplement = value.some((s, i) => i !== value.length - 1 && s.startTime === lastSlot.endTime && s.endTime === lastSlot.startTime);
+      if (!hasComplement && lastSlot.startTime !== lastSlot.endTime) {
+        slots.push({...lastSlot, startTime: lastSlot.endTime, endTime: lastSlot.startTime});
+      }
+    } else {
+      slots.push({
+        weekdays: ['周一','周二','周三','周四','周五','周六','周日'],
+        startTime: '08:00',
+        endTime: '22:00',
+        gateAction: '确认'
+      });
+    }
+    onChange(slots);
+  };
+
+  // 仅更新值
+  const updateSlotValue = (index, updates) => {
+    const newSlots = value.map((slot, i) => i === index ? {...slot, ...updates} : slot);
+    onChange(newSlots);
+  };
+
+  // 时间输入完成（onBlur）时检查是否需要自动补全
+  const handleTimeBlur = (index) => {
+    const slot = value[index];
+    // 只有1个时段，修改了时间（非默认值08:00-22:00）时才自动补全
+    if (value.length === 1) {
+      const hasModified = slot.startTime !== '08:00' || slot.endTime !== '22:00';
+      if (hasModified && slot.startTime !== slot.endTime) {
+        const newSlots = [...value, {
+          weekdays: [...slot.weekdays],
+          startTime: slot.endTime,
+          endTime: slot.startTime,
+          gateAction: slot.gateAction || '确认'
+        }];
+        onChange(newSlots);
+      }
+    }
+  };
+
+  const handleRemoveSlot = (index) => {
+    // 只删除当前点击的时段，不自动删除互补时段
+    const newSlots = value.filter((_, i) => i !== index);
+    onChange(newSlots);
+    // 如果删除后只剩0个时段，显示全局开闸方式
+    if (newSlots.length === 0) {
+      onGateActionChange('确认');
+    }
+  };
+
+  const toggleWeekday = (index, day) => {
+    const slot = value[index];
+    const weekdays = slot.weekdays.includes(day) ? slot.weekdays.filter(d => d !== day) : [...slot.weekdays, day];
+    updateSlotValue(index, {weekdays});
+  };
+
+  const updateSlotGateAction = (index, action) => {
+    updateSlotValue(index, { gateAction: action });
+  };
+
+  // 判断快捷选项状态
+  const getWeekdayPreset = (weekdays) => {
+    if (weekdays.length === 7) return 'all';
+    if (weekdays.length === 5 && weekdays.includes('周一') && weekdays.includes('周二') &&
+        weekdays.includes('周三') && weekdays.includes('周四') && weekdays.includes('周五')) return 'workday';
+    if (weekdays.length === 2 && weekdays.includes('周六') && weekdays.includes('周日')) return 'weekend';
+    return null;
+  };
+
+  if (!hasTimeSlots || value.length === 0) {
+    return (
+      <div>
+        <label style={{display: 'block', fontSize: 14, fontWeight: 500, color: '#374151', marginBottom: 8}}>
+          进出时段
+        </label>
+        <div style={{padding: 16, border: '2px dashed #e5e7eb', borderRadius: 8, textAlign: 'center', background: '#f9fafb'}}>
+          <p style={{fontSize: 13, color: '#6b7280', marginBottom: 8}}>默认全时段生效</p>
+          <button type="button" onClick={addFirstSlot}
+            style={{padding: '6px 12px', fontSize: 13, color: '#3b82f6', background: 'white', border: '1px solid #93c5fd', borderRadius: 6, cursor: 'pointer'}}>
+            + 添加时段配置
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8}}>
+        <label style={{fontSize: 14, fontWeight: 500, color: '#374151'}}>
+          进出时段
+        </label>
+        <button type="button" onClick={addMoreSlot} style={{fontSize: 12, color: '#3b82f6', padding: '4px 8px', borderRadius: 4, cursor: 'pointer'}}>
+          + 添加时段
+        </button>
+      </div>
+      <div style={{display: 'flex', flexDirection: 'column', gap: 10}}>
+        {value.map((slot, index) => (
+          <div key={index}
+            onClick={() => setSelectedSlot(index)}
+            style={{
+              padding: 12,
+              background: selectedSlot === index ? '#eff6ff' : 'white',
+              borderRadius: 8,
+              border: `1.5px solid ${selectedSlot === index ? '#3b82f6' : '#e5e7eb'}`,
+              cursor: 'pointer',
+              transition: 'all 0.2s',
+            }}>
+            {/* 时段标题栏 */}
+            <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8}}>
+              <div style={{display: 'flex', alignItems: 'center', gap: 8}}>
+                <span style={{fontSize: 12, fontWeight: 600, color: selectedSlot === index ? '#3b82f6' : '#6b7280'}}>
+                  {index === 0 ? '主时段' : `时段 ${index + 1}`}
+                </span>
+                <span style={{fontSize: 11, color: '#9ca3af'}}>{slot.startTime} - {slot.endTime}</span>
+              </div>
+              <button onClick={(e) => { e.stopPropagation(); handleRemoveSlot(index); }} style={{
+                width: 20, height: 20, borderRadius: 4, border: 'none',
+                background: '#f3f4f6', color: '#9ca3af', cursor: 'pointer', fontSize: 14,
+              }}>×</button>
+            </div>
+
+            {/* 星期快捷选择 - 紧凑标签式 */}
+            <div style={{display: 'flex', gap: 6, marginBottom: 8}}>
+              <button type="button" onClick={() => updateSlotValue(index, {weekdays: ['周一','周二','周三','周四','周五','周六','周日']})}
+                style={{
+                  padding: '4px 10px', fontSize: 11, borderRadius: 12, border: 'none',
+                  background: getWeekdayPreset(slot.weekdays) === 'all' ? '#3b82f6' : '#f1f5f9',
+                  color: getWeekdayPreset(slot.weekdays) === 'all' ? 'white' : '#64748b',
+                  cursor: 'pointer', fontWeight: 500
+                }}>
+                全选
+              </button>
+              <button type="button" onClick={() => updateSlotValue(index, {weekdays: ['周一','周二','周三','周四','周五']})}
+                style={{
+                  padding: '4px 10px', fontSize: 11, borderRadius: 12, border: 'none',
+                  background: getWeekdayPreset(slot.weekdays) === 'workday' ? '#10b981' : '#f1f5f9',
+                  color: getWeekdayPreset(slot.weekdays) === 'workday' ? 'white' : '#64748b',
+                  cursor: 'pointer', fontWeight: 500
+                }}>
+                工作日
+              </button>
+              <button type="button" onClick={() => updateSlotValue(index, {weekdays: ['周六','周日']})}
+                style={{
+                  padding: '4px 10px', fontSize: 11, borderRadius: 12, border: 'none',
+                  background: getWeekdayPreset(slot.weekdays) === 'weekend' ? '#f59e0b' : '#f1f5f9',
+                  color: getWeekdayPreset(slot.weekdays) === 'weekend' ? 'white' : '#64748b',
+                  cursor: 'pointer', fontWeight: 500
+                }}>
+                周末
+              </button>
+            </div>
+
+            {/* 星期单选 */}
+            <div style={{display: 'flex', gap: 4, marginBottom: 8}}>
+              {WEEKDAYS.map(day => (
+                <button key={day} type="button" onClick={() => toggleWeekday(index, day)}
+                  style={{
+                    flex: 1, padding: '5px 0', fontSize: 11, borderRadius: 4, border: '1px solid',
+                    borderColor: slot.weekdays.includes(day) ? '#3b82f6' : '#e5e7eb',
+                    background: slot.weekdays.includes(day) ? '#eff6ff' : 'white',
+                    color: slot.weekdays.includes(day) ? '#2563eb' : '#374151',
+                    cursor: 'pointer', fontWeight: slot.weekdays.includes(day) ? 600 : 400
+                  }}>
+                  {day}
+                </button>
+              ))}
+            </div>
+
+            {/* 时间选择 + 开闸方式下拉 */}
+            <div style={{display: 'flex', gap: 8, alignItems: 'center'}}>
+              <input type="time" value={slot.startTime}
+                onChange={(e) => updateSlotValue(index, {startTime: e.target.value})}
+                onBlur={() => handleTimeBlur(index)}
+                style={{flex: 1, padding: '6px 8px', borderRadius: 6, border: '1px solid #e5e7eb', fontSize: 13}} />
+              <span style={{color: '#9ca3af', fontSize: 11, flexShrink: 0}}>至</span>
+              <input type="time" value={slot.endTime}
+                onChange={(e) => updateSlotValue(index, {endTime: e.target.value})}
+                onBlur={() => handleTimeBlur(index)}
+                style={{flex: 1, padding: '6px 8px', borderRadius: 6, border: '1px solid #e5e7eb', fontSize: 13}} />
+              <select value={slot.gateAction || '确认'} onChange={(e) => updateSlotGateAction(index, e.target.value)}
+                style={{
+                  width: 90, padding: '6px 8px', borderRadius: 6, border: '1px solid #e5e7eb',
+                  fontSize: 12, color: '#374151', background: 'white', cursor: 'pointer'
+                }}>
+                <option value="自动">自动开闸</option>
+                {!isConfirmDisabled && <option value="确认">确认开闸</option>}
+                <option value="禁止">禁止开闸</option>
+              </select>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// Tooltip 提示组件
+function Tooltip({ content, children }) {
+  const [show, setShow] = useState(false);
+  const [pos, setPos] = useState({ top: 0, left: 0 });
+  const triggerRef = useRef(null);
+
+  const handleEnter = () => {
+    setShow(true);
+    if (triggerRef.current) {
+      const rect = triggerRef.current.getBoundingClientRect();
+      setPos({
+        top: rect.bottom + 8,
+        left: Math.max(16, Math.min(rect.left + rect.width / 2 - 190, window.innerWidth - 396))
+      });
+    }
+  };
+
+  return (
+    <div ref={triggerRef} style={{position: 'relative', display: 'inline-flex', alignItems: 'center'}}
+      onMouseEnter={handleEnter} onMouseLeave={() => setShow(false)}>
+      {children}
+      {show && ReactDOM.createPortal(
+        <div style={{
+          position: 'fixed', top: pos.top, left: pos.left,
+          padding: '16px', background: '#1f2937', color: 'white',
+          borderRadius: 8, fontSize: 12, lineHeight: 1.8, whiteSpace: 'pre-wrap',
+          width: 380, zIndex: 9999,
+          boxShadow: '0 4px 12px rgba(0,0,0,0.15)'
+        }}>
+          {content}
+          <div style={{position: 'absolute', bottom: '100%', left: '50%', transform: 'translateX(-50%)',
+            border: '8px solid transparent', borderBottomColor: '#1f2937'}}></div>
+        </div>,
+        document.body
+      )}
+    </div>
+  );
+}
+
+// ColorSelect
+function ColorSelect({ value, onChange, specialRules, onSpecialRulesChange, yellowSubValue, onYellowSubChange, vehicleIdentity }) {
+  const showSpecial = value.includes('特殊');
+  const showYellow = value.includes('黄');
+
+  // 单选无牌车时隐藏车牌颜色
+  const isOnlyNoPlate = vehicleIdentity?.length === 1 && vehicleIdentity.includes('无牌车');
+  if (isOnlyNoPlate) {
+    return null;
+  }
+
+  // 普通颜色选项（不包含"特殊"）
+  const NORMAL_COLOR_OPTIONS = COLOR_OPTIONS.filter(c => c.value !== '特殊');
+  const YELLOW_SUB_OPTIONS = ['教练车', '普通黄牌车'];
+
+  const handleColorChange = (color) => {
+    if (color.value === '全部') {
+      onChange(['全部']);
+      return;
+    }
+    let newValue = value.filter(v => v !== '全部');
+    if (newValue.includes(color.value)) {
+      onChange(newValue.filter(v => v !== color.value));
+    } else {
+      onChange([...newValue, color.value]);
+    }
+  };
+
+  // 切换到特殊车牌模式
+  const switchToSpecial = () => {
+    onChange(['特殊']);
+    if (!specialRules || specialRules.length === 0) {
+      onSpecialRulesChange(['']);
+    }
+  };
+
+  // 切换回普通车牌模式
+  const switchToNormal = () => {
+    onChange(['全部']);
+    onSpecialRulesChange([]);
+  };
+
+  // 车牌规则提示内容
+  const specialRuleTip = `1、可配置黄绿车牌。根据国家标准规定：
+新能源大型电车(黄绿车牌)均为A~E结尾，例如*******A(共8位);
+新能源大型混动车均为F~K结尾;
+新能源小型电车均为(算汉字)第三位为A~E,例如**A****;
+新能源小型混动车均为(算汉字)第三位为F~K,例如**k****。
+2、可配置首字母为藏开头或者警结尾或者港结尾的车牌。例如******警。
+3、特殊规则匹配只可以配置汉字或A~Z或*，不可以配置数字或特殊字符等。`;
+
+  // 更新特殊车牌规则的单个格子
+  const updateSpecialRuleChar = (ruleIndex, charIndex, char) => {
+    const filtered = char.replace(/[^\u4e00-\u9fa5A-Za-z*]/g, '');
+    if (filtered === '') return;
+    const newRules = [...(specialRules || [])];
+    const currentRule = newRules[ruleIndex] || '';
+    const paddedRule = currentRule.padEnd(8, ' ').split('');
+    paddedRule[charIndex] = filtered;
+    newRules[ruleIndex] = paddedRule.join('').trim();
+    onSpecialRulesChange(newRules);
+  };
+
+  const removeSpecialRule = (index) => {
+    const newRules = [...(specialRules || [])];
+    newRules.splice(index, 1);
+    onSpecialRulesChange(newRules);
+  };
+
+  const maxRules = 8;
+  const currentRules = specialRules || [];
+  const canAddMore = currentRules.length < maxRules;
+
+  return (
+    <div>
+      <div style={{display: 'flex', alignItems: 'center', gap: 8}}>
+        <label style={{fontSize: 14, fontWeight: 500, color: '#374151'}}>车牌颜色</label>
+        {showSpecial && (
+          <Tooltip content={specialRuleTip}>
+            <span style={{
+              display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+              width: 16, height: 16, borderRadius: '50%', background: '#f59e0b', color: 'white',
+              fontSize: 11, fontWeight: 600, cursor: 'help'
+            }}>!</span>
+          </Tooltip>
+        )}
+      </div>
+
+      {/* 普通车牌模式：显示颜色按钮 + "+特殊车牌" 切换链接 */}
+      {!showSpecial && (
+        <div>
+          <div style={{display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8}}>
+            {NORMAL_COLOR_OPTIONS.map(color => (
+              <button key={color.value} type="button" onClick={() => handleColorChange(color)}
+                style={{padding: '6px 12px', borderRadius: 8, border: `1px solid ${(value.includes(color.value) || (value.includes('全部') && color.value === '全部')) ? '#3b82f6' : '#e5e7eb'}`, background: (value.includes(color.value) || (value.includes('全部') && color.value === '全部')) ? '#eff6ff' : 'white', display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer'}}>
+                <span style={{width: 12, height: 12, borderRadius: '50%', background: color.hex, border: color.value === '白' ? '1px solid #ddd' : 'none'}}></span>
+                <span style={{fontSize: 14}}>{color.label}</span>
+              </button>
+            ))}
+          </div>
+
+          {/* 黄色细分 */}
+          {showYellow && (
+            <div style={{marginTop: 12, paddingLeft: 12, borderLeft: '2px solid #fbbf24'}}>
+              <p style={{fontSize: 12, color: '#6b7280', marginBottom: 8}}>黄色细分</p>
+              <div style={{display: 'flex', flexWrap: 'wrap', gap: 8}}>
+                {YELLOW_SUB_OPTIONS.map(sub => (
+                  <label key={sub} style={{display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px', borderRadius: 8, border: '1px solid #e5e7eb', cursor: 'pointer', background: yellowSubValue?.includes(sub) ? '#fef3c7' : 'white'}}>
+                    <input type="checkbox" checked={yellowSubValue?.includes(sub) || false}
+                      onChange={(e) => { if (e.target.checked) onYellowSubChange([...(yellowSubValue || []), sub]); else onYellowSubChange((yellowSubValue || []).filter(s => s !== sub)); }}
+                      style={{accentColor: '#eab308'}} />
+                    <span style={{fontSize: 14}}>{sub}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 切换到特殊车牌 */}
+          <div style={{marginTop: 10}}>
+            <span onClick={switchToSpecial}
+              style={{fontSize: 13, color: '#f97316', cursor: 'pointer', userSelect: 'none'}}>
+              + 特殊车牌
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* 特殊车牌模式：显示8格输入 + "+普通车牌" 切换链接 */}
+      {showSpecial && (
+        <div style={{marginTop: 8}}>
+          <div style={{paddingLeft: 12, borderLeft: '2px solid #f97316'}}>
+            <p style={{fontSize: 12, color: '#6b7280', margin: '0 0 8px 0'}}>特殊车牌规则（每条8位）</p>
+            <div style={{display: 'flex', flexDirection: 'column', gap: 8}}>
+              {currentRules.map((rule, ruleIndex) => (
+                <div key={ruleIndex} style={{display: 'flex', alignItems: 'center', gap: 4}}>
+                  {[...Array(8)].map((_, charIndex) => {
+                    const char = rule[charIndex] || '';
+                    return (
+                      <input
+                        key={charIndex}
+                        type="text"
+                        maxLength={1}
+                        value={char}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val && !/^[\u4e00-\u9fa5A-Za-z*]$/.test(val)) return;
+                          updateSpecialRuleChar(ruleIndex, charIndex, val);
+                          if (val && charIndex < 7) {
+                            const nextInput = document.querySelector(`[data-rule="${ruleIndex}"][data-char="${charIndex + 1}"]`);
+                            if (nextInput) nextInput.focus();
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Backspace' && !rule[charIndex] && charIndex > 0) {
+                            const prevInput = document.querySelector(`[data-rule="${ruleIndex}"][data-char="${charIndex - 1}"]`);
+                            if (prevInput) prevInput.focus();
+                          }
+                        }}
+                        data-rule={ruleIndex}
+                        data-char={charIndex}
+                        style={{
+                          width: 32, height: 36, textAlign: 'center', fontSize: 14,
+                          fontFamily: 'monospace', borderRadius: 6,
+                          border: '1px solid #e5e7eb', outline: 'none'
+                        }}
+                      />
+                    );
+                  })}
+                  <button onClick={() => removeSpecialRule(ruleIndex)}
+                    style={{padding: 4, marginLeft: 4, background: 'none', border: 'none', cursor: 'pointer', color: '#9ca3af', fontSize: 16}}>x</button>
+                  {/* 最后一行显示加号图标 */}
+                  {ruleIndex === currentRules.length - 1 && canAddMore && (
+                    <button onClick={() => onSpecialRulesChange([...currentRules, ''])}
+                      style={{
+                        width: 28, height: 28, borderRadius: '50%', border: '1px dashed #3b82f6',
+                        background: 'white', color: '#3b82f6', fontSize: 18, cursor: 'pointer',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        marginLeft: 4, flexShrink: 0, lineHeight: 1, padding: 0
+                      }}>+</button>
+                  )}
+                </div>
+              ))}
+              {/* 没有任何规则时显示加号 */}
+              {currentRules.length === 0 && canAddMore && (
+                <button onClick={() => onSpecialRulesChange([...currentRules, ''])}
+                  style={{
+                    width: 28, height: 28, borderRadius: '50%', border: '1px dashed #3b82f6',
+                    background: 'white', color: '#3b82f6', fontSize: 18, cursor: 'pointer',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    lineHeight: 1, padding: 0
+                  }}>+</button>
+              )}
+            </div>
+            <p style={{fontSize: 11, color: '#9ca3af', marginTop: 6}}>只允许输入汉字或A-Z或*，不支持数字和特殊字符</p>
+          </div>
+
+          {/* 切换回普通车牌 */}
+          <div style={{marginTop: 10}}>
+            <span onClick={switchToNormal}
+              style={{fontSize: 13, color: '#3b82f6', cursor: 'pointer', userSelect: 'none'}}>
+              + 普通车牌
+            </span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// PackageCheckboxGroup
+function PackageCheckboxGroup({ options, value, onChange }) {
+  const allSelected = options.length > 0 && options.every(opt => value.includes(opt));
+  const toggleOption = (opt) => {
+    if (value.includes(opt)) {
+      onChange(value.filter(v => v !== opt));
+    } else {
+      onChange([...value, opt]);
+    }
+  };
+  const selectAll = () => onChange([...options]);
+  const clearAll = () => onChange([]);
+  return (
+    <div style={{display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center'}}>
+      <button type="button" onClick={allSelected ? clearAll : selectAll}
+        style={{padding: '4px 8px', fontSize: 11, borderRadius: 4, border: '1px solid #3b82f6', background: allSelected ? '#3b82f6' : 'white', color: allSelected ? 'white' : '#3b82f6', cursor: 'pointer'}}>
+        全选
+      </button>
+      {options.map(opt => (
+        <label key={opt}
+          style={{padding: '4px 8px', borderRadius: 4, border: `1px solid ${value.includes(opt) ? '#3b82f6' : '#e5e7eb'}`, background: value.includes(opt) ? '#eff6ff' : 'white', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4}}>
+          <input type="checkbox" checked={value.includes(opt)} onChange={() => toggleOption(opt)} style={{width: 14, height: 14, accentColor: '#3b82f6', marginRight: 4}} />
+          <span style={{fontSize: 12, color: value.includes(opt) ? '#2563eb' : '#374151'}}>{opt}</span>
+        </label>
+      ))}
+    </div>
+  );
+}
+
+// IdentityWithPackageSelect
+function IdentityWithPackageSelect({ label, options, value, onChange, packages, onPackagesChange, required, tooltip }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+
+  useEffect(() => {
+    const handleClick = (e) => {
+      if (ref.current && !ref.current.contains(e.target)) setOpen(false);
+    };
+    document.addEventListener('mousedown', handleClick);
+    return () => document.removeEventListener('mousedown', handleClick);
+  }, []);
+
+  const toggleOption = (opt) => {
+    const newValue = value.includes(opt) ? value.filter(v => v !== opt) : [...value, opt];
+    onChange(newValue);
+    const newPackages = {...packages};
+    if (!newValue.includes(opt) && PACKAGE_IDENTITIES.includes(opt)) {
+      delete newPackages[opt];
+    }
+    onPackagesChange(newPackages);
+  };
+
+  const selectAll = () => {
+    const allIdentities = [...options];
+    onChange(allIdentities);
+    // 自动为需要套餐的身份勾选所有套餐
+    const autoPackages = {};
+    allIdentities.forEach(id => {
+      if (PACKAGE_IDENTITIES.includes(id) && PACKAGES_BY_IDENTITY[id]) {
+        autoPackages[id] = [...PACKAGES_BY_IDENTITY[id]];
+      }
+    });
+    onPackagesChange(autoPackages);
+  };
+  const clearAll = () => { onChange([]); onPackagesChange({}); };
+  const selectedPackageIdentities = value.filter(id => PACKAGE_IDENTITIES.includes(id));
+  const displayText = value.length === 0 ? '请选择车辆身份' : value.length === options.length ? '全部' : value.join('、');
+
+  return (
+    <div ref={ref} style={{position: 'relative'}}>
+      {label && (
+        <div style={{display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8}}>
+          <label style={{fontSize: 14, fontWeight: 500, color: '#374151'}}>
+            {label}{required && <span style={{color: '#ef4444', marginLeft: 4}}>*</span>}
+          </label>
+          {tooltip && (
+            <Tooltip content={tooltip}>
+              <span style={{
+                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                width: 16, height: 16, borderRadius: '50%', background: '#9ca3af', color: 'white',
+                fontSize: 11, fontWeight: 600, cursor: 'help'
+              }}>?</span>
+            </Tooltip>
+          )}
+        </div>
+      )}
+      <button type="button" onClick={() => setOpen(!open)}
+        style={{width: '100%', minHeight: 40, padding: '8px 12px', borderRadius: 8, border: '1px solid #e5e7eb', background: 'white', textAlign: 'left', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, cursor: 'pointer'}}>
+        <span style={{color: value.length ? '#111827' : '#9ca3af', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>{displayText}</span>
+        <span style={{display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0}}>
+          {value.length > 0 && <span onClick={(e) => { e.stopPropagation(); onChange([]); onPackagesChange({}); }} style={{fontSize: 12, color: '#3b82f6'}}>清空</span>}
+          <svg style={{width: 16, height: 16, color: '#9ca3af', transform: open ? 'rotate(180deg)' : 'none'}} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"/></svg>
+        </span>
+      </button>
+
+      {selectedPackageIdentities.length > 0 && (
+        <div style={{marginTop: 12, padding: 12, background: '#eff6ff', borderRadius: 8, border: '1px solid #bfdbfe'}}>
+          <p style={{fontSize: 12, color: '#2563eb', marginBottom: 8, fontWeight: 500}}>请为以下身份选择对应套餐：</p>
+          {selectedPackageIdentities.map(identity => (
+            <div key={identity} style={{marginBottom: 8}}>
+              <p style={{fontSize: 12, color: '#374151', marginBottom: 4}}>{identity}：</p>
+              <PackageCheckboxGroup options={PACKAGES_BY_IDENTITY[identity] || []} value={packages[identity] || []}
+                onChange={(pkgs) => onPackagesChange({...packages, [identity]: pkgs})} />
+            </div>
+          ))}
+        </div>
+      )}
+
+      {open && (
+        <div style={{position: 'absolute', zIndex: 50, width: '100%', marginTop: 4, background: 'white', borderRadius: 8, border: '1px solid #e5e7eb', boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.1)', overflow: 'hidden'}}>
+          <div style={{padding: '8px 12px', borderBottom: '1px solid #f3f4f6', display: 'flex', justifyContent: 'space-between'}}>
+            <button onClick={selectAll} style={{fontSize: 12, color: '#3b82f6'}}>全选</button>
+            <button onClick={clearAll} style={{fontSize: 12, color: '#9ca3af'}}>清空</button>
+          </div>
+          <div style={{maxHeight: 256, overflow: 'auto'}}>
+            {options.map(opt => (
+              <label key={opt} style={{display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', cursor: 'pointer'}}>
+                <input type="checkbox" checked={value.includes(opt)} onChange={() => toggleOption(opt)} style={{width: 16, height: 16, accentColor: '#3b82f6'}} />
+                <span style={{fontSize: 14, color: '#374151'}}>{opt}</span>
+                {PACKAGE_IDENTITIES.includes(opt) && <span style={{fontSize: 12, color: '#60a5fa'}}>（需选套餐）</span>}
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// GateActionSelect
+function GateActionSelect({ value, onChange, channels, vehicleIdentity }) {
+  // 通道包含"出口"且身份包含储值卡/储时卡/代扣车时，不展示"确认开闸"
+  const hasExitChannel = channels?.some(ch => ch.includes('出口'));
+  const hasRestrictedIdentity = vehicleIdentity?.some(id =>
+    id.includes('储值卡') || id.includes('储时卡') || id.includes('代扣')
+  );
+  const hideConfirm = hasExitChannel && hasRestrictedIdentity;
+  const visibleActions = hideConfirm ? GATE_ACTIONS.filter(a => a !== '确认') : GATE_ACTIONS;
+
+  return (
+    <div>
+      <label style={{display: 'block', fontSize: 14, fontWeight: 500, color: '#374151', marginBottom: 8}}>开闸方式</label>
+      <div style={{display: 'flex', gap: 8}}>
+        {visibleActions.map(action => (
+          <button key={action} type="button" onClick={() => onChange(action)}
+            style={{
+              padding: '8px 16px', borderRadius: 8,
+              border: `1px solid ${value === action ? '#3b82f6' : '#e5e7eb'}`,
+              background: value === action ? '#eff6ff' : 'white',
+              color: value === action ? '#2563eb' : '#374151',
+              cursor: 'pointer'
+            }}>
+            {action === '自动' ? '自动开闸' : action === '确认' ? '确认开闸' : '禁止开闸'}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// CollapsibleSection
+function CollapsibleSection({ title, children }) {
+  const [collapsed, setCollapsed] = useState(true);
+  return (
+    <div style={{border: '1px solid #e5e7eb', borderRadius: 8, overflow: 'hidden'}}>
+      <button type="button" onClick={() => setCollapsed(!collapsed)}
+        style={{width: '100%', padding: '12px 16px', background: '#f9fafb', display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer'}}>
+        <span style={{fontSize: 14, fontWeight: 500, color: '#374151'}}>{title}</span>
+        <svg style={{width: 16, height: 16, color: '#9ca3af', transform: collapsed ? 'none' : 'rotate(180deg)'}} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"/></svg>
+      </button>
+      {!collapsed && <div style={{padding: 16}}>{children}</div>}
+    </div>
+  );
+}
+
+// ChannelConfigGroup - 通道配置组组件
+function ChannelConfigGroup({ config, onChange, availableIdentities, vehicleType, errors }) {
+  const { channels, vehicleIdentity, packages, colors, specialRules, yellowSub } = config;
+
+  const updateField = (field, value) => {
+    onChange({ ...config, [field]: value });
+  };
+
+  // 单选无牌车时隐藏车牌颜色
+  const isOnlyNoPlate = vehicleIdentity?.length === 1 && vehicleIdentity.includes('无牌车');
+  const showColorSelect = vehicleType !== '非机动车' && !isOnlyNoPlate;
+
+  return (
+    <div style={{padding: 16, border: '1px solid #e5e7eb', borderRadius: 8, background: '#fafafa'}}>
+      {/* 通道选择 */}
+      <div style={{marginBottom: 16}}>
+        <MultiSelectDropdown
+          label="通道"
+          options={CHANNEL_OPTIONS}
+          value={channels}
+          onChange={(val) => updateField('channels', val)}
+          placeholder="请选择通道"
+          required
+          error={errors?.channels}
+        />
+      </div>
+
+      {/* 车辆身份 */}
+      <div style={{marginBottom: 16}}>
+        <IdentityWithPackageSelect
+          label="车辆身份"
+          options={availableIdentities}
+          value={vehicleIdentity}
+          onChange={(val) => {
+            updateField('vehicleIdentity', val);
+            // 清除选中身份的套餐
+            const newPackages = { ...packages };
+            const allIds = availableIdentities;
+            allIds.forEach(id => {
+              if (!val.includes(id)) delete newPackages[id];
+            });
+            updateField('packages', newPackages);
+          }}
+          packages={packages}
+          onPackagesChange={(val) => updateField('packages', val)}
+          required
+        />
+        {errors?.identity && <p style={{fontSize: 12, color: '#ef4444', marginTop: 4}}>{errors.identity}</p>}
+        {errors?.packages && <p style={{fontSize: 12, color: '#ef4444', marginTop: 4}}>{errors.packages}</p>}
+      </div>
+
+      {/* 车牌颜色 */}
+      {showColorSelect && (
+        <div style={{marginBottom: 16}}>
+          <ColorSelect
+            value={colors}
+            onChange={(val) => updateField('colors', val)}
+            specialRules={specialRules}
+            onSpecialRulesChange={(val) => updateField('specialRules', val)}
+            yellowSubValue={yellowSub}
+            onYellowSubChange={(val) => updateField('yellowSub', val)}
+            vehicleIdentity={vehicleIdentity}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// RuleFormModal
+function RuleFormModal({ open, onClose, onSave, editingRule }) {
+  const [parkingId, setParkingId] = useState('');
+  const [vehicleType, setVehicleType] = useState('全部');
+  const [vehicleIdentity, setVehicleIdentity] = useState([]);
+  const [packages, setPackages] = useState({});
+  const [channels, setChannels] = useState([]);
+  const [colors, setColors] = useState(['全部']);
+  const [specialRules, setSpecialRules] = useState([]);
+  const [yellowSub, setYellowSub] = useState([]);
+  const [timeSlots, setTimeSlots] = useState([]);
+  const [gateAction, setGateAction] = useState('确认');
+  const [gateKind, setGateKind] = useState('A+B闸');
+  const [errors, setErrors] = useState({});
+
+  const availableIdentities = useMemo(() => IDENTITY_BY_TYPE[vehicleType] || [], [vehicleType]);
+  const hasTimeSlotsConfigured = timeSlots.length > 0;
+
+  // 车型切换时的联动处理
+  const handleVehicleTypeChange = (newType) => {
+    setVehicleType(newType);
+    // 清除已选身份（因为不同车型的身份列表不同）
+    setVehicleIdentity([]);
+    // 清除套餐
+    setPackages({});
+    // 非机动车没有车牌颜色，需要清除
+    if (newType === '非机动车') {
+      setColors([]);
+    } else {
+      setColors(['全部']);
+    }
+    // 清除特殊车牌规则和黄牌细分
+    setSpecialRules([]);
+    setYellowSub([]);
+  };
+
+  useEffect(() => {
+    if (open) {
+      if (editingRule) {
+        setParkingId(editingRule.parkingId || '');
+        setVehicleType(editingRule.vehicleType || '全部');
+        setVehicleIdentity(editingRule.vehicleIdentity || []);
+        setPackages(editingRule.packages || {});
+        setChannels(editingRule.channels || []);
+        setColors(Array.isArray(editingRule.colors) ? (editingRule.colors[0]?.value ? editingRule.colors.map(c => c.value) : editingRule.colors) : ['全部']);
+        setSpecialRules(editingRule.specialRules || []);
+        setYellowSub(editingRule.yellowSub || []);
+        setTimeSlots(editingRule.timeSlots || []);
+        // 如果时段有独立的开闸方式，使用第一个时段的；否则使用全局的
+        if (editingRule.timeSlots && editingRule.timeSlots.length > 0 && editingRule.timeSlots[0].gateAction) {
+          setGateAction(editingRule.timeSlots[0].gateAction);
+        } else {
+          setGateAction(editingRule.gateAction || '确认');
+        }
+      } else {
+        setParkingId(''); setVehicleType('全部'); setVehicleIdentity([]);
+        setPackages({}); setChannels([]); setColors(['全部']); setSpecialRules([]); setYellowSub([]);
+        setTimeSlots([]); setGateAction('确认'); setGateKind('A+B闸');
+      }
+      setErrors({});
+    }
+  }, [open, editingRule]);
+
+  const validate = () => {
+    const errs = {};
+    if (!parkingId) errs.parking = '请选择车场';
+    if (vehicleIdentity.length === 0) errs.identity = '请至少选择一个车辆身份';
+    if (channels.length === 0) errs.channels = '请至少选择一个通道';
+    const selectedWithPkg = vehicleIdentity.filter(id => PACKAGE_IDENTITIES.includes(id));
+    const missingPkg = selectedWithPkg.filter(id => !packages[id] || packages[id].length === 0);
+    if (missingPkg.length > 0) errs.packages = `请为以下身份选择套餐：${missingPkg.join('、')}`;
+    setErrors(errs);
+    return Object.keys(errs).length === 0;
+  };
+
+  const handleSave = () => {
+    if (!validate()) return;
+    const parking = PARKING_LOTS.find(p => p.id === parkingId);
+    // 如果有时段配置，使用第一个时段的全局开闸方式；否则使用全局的开闸方式
+    const finalGateAction = timeSlots.length > 0 && timeSlots[0].gateAction ? timeSlots[0].gateAction : gateAction;
+    const ruleData = {
+      id: editingRule?.id,
+      parkingId, parkingName: parking?.name || '',
+      vehicleType, vehicleIdentity, packages, channels,
+      colors: vehicleType === '非机动车' ? [] : (Array.isArray(colors) && colors.includes('全部') ? ['全部'] : (Array.isArray(colors) ? colors : [])),
+      specialRules, yellowSub, timeSlots, gateAction: finalGateAction, gateKind,
+      enabled: editingRule?.enabled ?? true,
+    };
+    onSave(ruleData);
+    onClose();
+  };
+
+  const handleGateActionChange = (action) => {
+    setGateAction(action);
+  };
+
+  return (
+    <Modal open={open} onClose={onClose} title={editingRule ? '编辑管控规则' : '新增管控规则'}>
+      <div style={{display: 'flex', flexDirection: 'column', gap: 20}}>
+        <div>
+          <label style={{display: 'block', fontSize: 14, fontWeight: 500, color: '#374151', marginBottom: 8}}>车场<span style={{color: '#ef4444', marginLeft: 4}}>*</span></label>
+          <select value={parkingId} onChange={(e) => setParkingId(e.target.value)}
+            style={{width: '100%', height: 40, padding: '0 12px', borderRadius: 8, border: '1px solid #e5e7eb', fontSize: 14}}>
+            <option value="">请选择车场</option>
+            {PARKING_LOTS.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+          {errors.parking && <p style={{fontSize: 12, color: '#ef4444', marginTop: 4}}>{errors.parking}</p>}
+        </div>
+
+        <div style={{display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16}}>
+          <div>
+            <label style={{display: 'block', fontSize: 14, fontWeight: 500, color: '#374151', marginBottom: 8}}>车型<span style={{color: '#ef4444', marginLeft: 4}}>*</span></label>
+            <div style={{display: 'flex', gap: 8}}>
+              {VEHICLE_TYPES.map(type => (
+                <button key={type} type="button" onClick={() => handleVehicleTypeChange(type)}
+                  style={{padding: '6px 12px', borderRadius: 8, border: `1px solid ${vehicleType === type ? '#3b82f6' : '#e5e7eb'}`, background: vehicleType === type ? '#eff6ff' : 'white', color: vehicleType === type ? '#2563eb' : '#374151', cursor: 'pointer'}}>
+                  {type}
+                </button>
+              ))}
+            </div>
+          </div>
+          <MultiSelectDropdown label="通道" options={CHANNEL_OPTIONS} value={channels} onChange={setChannels} placeholder="请选择通道" required error={errors.channels} />
+        </div>
+
+        <IdentityWithPackageSelect label="车辆身份" options={availableIdentities} value={vehicleIdentity}
+          onChange={setVehicleIdentity} packages={packages} onPackagesChange={setPackages} required
+          tooltip={"1、若需支持月卡身份，需要在通道权限配置里设置月卡鉴权模式为软件鉴权。\n2、不支持黑白名单、特权车身份。\n3、不支持储值卡车辆、储时卡车辆、代扣车在出口配置禁止通行"} />
+        {errors.identity && <p style={{fontSize: 12, color: '#ef4444', marginTop: -16}}>{errors.identity}</p>}
+        {errors.packages && <p style={{fontSize: 12, color: '#ef4444', marginTop: 4}}>{errors.packages}</p>}
+
+        {/* 非机动车不显示车牌颜色；单选无牌车时不显示车牌颜色；全选时照常显示但对无牌车不生效 */}
+        {vehicleType !== '非机动车' && (
+          <ColorSelect value={colors} onChange={setColors} specialRules={specialRules} onSpecialRulesChange={setSpecialRules} yellowSubValue={yellowSub} onYellowSubChange={setYellowSub} vehicleIdentity={vehicleIdentity} />
+        )}
+
+        <TimeSlotConfig
+          value={timeSlots}
+          onChange={setTimeSlots}
+          hasTimeSlots={hasTimeSlotsConfigured}
+          gateAction={gateAction}
+          onGateActionChange={handleGateActionChange}
+          channels={channels}
+          vehicleIdentity={vehicleIdentity}
+        />
+
+        {/* 全局开闸方式 - 仅在未设置时段时显示 */}
+        {!hasTimeSlotsConfigured && (
+          <GateActionSelect value={gateAction} onChange={setGateAction} channels={channels} vehicleIdentity={vehicleIdentity} />
+        )}
+
+        <CollapsibleSection title="开闸种类与自定义语音">
+          <div>
+            <label style={{display: 'block', fontSize: 14, fontWeight: 500, color: '#374151', marginBottom: 8}}>开闸种类</label>
+            <div style={{display: 'flex', gap: 8}}>
+              {GATE_KINDS.map(kind => (
+                <button key={kind} type="button" onClick={() => setGateKind(kind)}
+                  style={{
+                    padding: '6px 12px', borderRadius: 8,
+                    border: `1px solid ${gateKind === kind ? '#3b82f6' : '#e5e7eb'}`,
+                    background: gateKind === kind ? '#eff6ff' : 'white',
+                    color: gateKind === kind ? '#2563eb' : '#374151',
+                    cursor: 'pointer', fontWeight: gateKind === kind ? 600 : 400
+                  }}>
+                  {kind}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div style={{marginTop: 16}}>
+            <label style={{display: 'block', fontSize: 14, fontWeight: 500, color: '#374151', marginBottom: 8}}>自定义语音</label>
+            <textarea placeholder="输入自定义语音内容..." rows={3}
+              style={{width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #e5e7eb', fontSize: 14, resize: 'none'}} />
+          </div>
+        </CollapsibleSection>
+
+        <div style={{display: 'flex', justifyContent: 'flex-end', gap: 12, paddingTop: 16, borderTop: '1px solid #f3f4f6'}}>
+          <button onClick={onClose} style={{padding: '8px 16px', borderRadius: 8, border: '1px solid #d1d5db', fontSize: 14, cursor: 'pointer'}}>取消</button>
+          <button onClick={handleSave} style={{padding: '8px 16px', borderRadius: 8, border: 'none', background: '#3b82f6', color: 'white', fontSize: 14, cursor: 'pointer'}}>
+            {editingRule ? '保存修改' : '确认新增'}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+// App
+function App() {
+  const [rules, setRules] = useState(SAMPLE_RULES);
+  const [unauthorizedPriority, setUnauthorizedPriority] = useState(false);
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingRule, setEditingRule] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [toast, setToast] = useState(null);
+
+  const showToast = (type, message) => setToast({ type, message });
+
+  const handleAdd = () => {
+    if (rules.length >= 10) { showToast('warning', '规则数量已达上限（10条）'); return; }
+    setEditingRule(null);
+    setFormOpen(true);
+  };
+
+  const handleEdit = (rule) => { setEditingRule(rule); setFormOpen(true); };
+
+  const handleSave = (data) => {
+    if (data.id) {
+      setRules(rules.map(r => r.id === data.id ? {...data, id: data.id} : r));
+      showToast('success', '规则修改成功');
+    } else {
+      if (rules.length >= 10) { showToast('warning', '规则数量已达上限'); return; }
+      const newRule = {...data, id: Date.now().toString()};
+      setRules([...rules, newRule]);
+      showToast('success', '规则新增成功');
+    }
+  };
+
+  const handleDelete = () => {
+    if (deleteTarget) {
+      setRules(rules.filter(r => r.id !== deleteTarget.id));
+      showToast('success', '规则已删除');
+      setDeleteTarget(null);
+    }
+  };
+
+  const handleToggle = (rule) => {
+    setRules(rules.map(r => r.id === rule.id ? {...r, enabled: !r.enabled} : r));
+    showToast('success', rule.enabled ? '规则已停用' : '规则已启用');
+  };
+
+  return (
+    <div style={{minHeight: '100vh', background: '#f1f5f9'}}>
+      {/* Header */}
+      <div style={{background: 'rgba(255,255,255,0.8)', borderBottom: '1px solid #e5e7eb', position: 'sticky', top: 0, zIndex: 10}}>
+        <div style={{maxWidth: 1280, margin: '0 auto', padding: '16px 24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
+          <div style={{display: 'flex', alignItems: 'center', gap: 16}}>
+            <div style={{width: 48, height: 48, borderRadius: 12, background: 'linear-gradient(135deg, #3b82f6, #2563eb)', display: 'flex', alignItems: 'center', justifyContent: 'center'}}>
+              <svg style={{width: 24, height: 24, color: 'white'}} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+              </svg>
+            </div>
+            <div>
+              <h1 style={{fontSize: 20, fontWeight: 700, margin: 0}}>开闸方式管控</h1>
+              <p style={{fontSize: 14, color: '#6b7280', margin: 0}}>精细化车辆进出权限配置</p>
+            </div>
+          </div>
+          <div style={{display: 'flex', gap: 16}}>
+            <div style={{padding: '8px 16px', borderRadius: 8, background: '#f0fdf4', display: 'flex', alignItems: 'center', gap: 8}}>
+              <span style={{fontSize: 14, color: '#16a34a'}}>{rules.filter(r => r.enabled).length} 条启用</span>
+            </div>
+            <div style={{padding: '8px 16px', borderRadius: 8, background: '#f1f5f9', display: 'flex', alignItems: 'center', gap: 8}}>
+              <span style={{fontSize: 14, color: '#6b7280'}}>{rules.length}/10 条规则</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Main Content */}
+      <div style={{maxWidth: 1280, margin: '0 auto', padding: 24}}>
+        <div style={{background: 'white', borderRadius: 12, border: '1px solid #e5e7eb', overflow: 'hidden'}}>
+          {/* Toolbar */}
+          <div style={{padding: '16px 24px', borderBottom: '1px solid #f3f4f6', background: '#f9fafb'}}>
+            <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
+              <div style={{display: 'flex', alignItems: 'center', gap: 12}}>
+                <div onClick={() => setUnauthorizedPriority(!unauthorizedPriority)}
+                  style={{width: 44, height: 24, borderRadius: 12, background: unauthorizedPriority ? '#22c55e' : '#d1d5db', position: 'relative', cursor: 'pointer'}}>
+                  <span style={{width: 20, height: 20, borderRadius: '50%', background: 'white', position: 'absolute', top: 2, left: unauthorizedPriority ? 24 : 2, transition: 'left 0.2s', boxShadow: '0 1px 3px rgba(0,0,0,0.1)'}}></span>
+                </div>
+                <span style={{fontSize: 14, color: '#374151'}}>启用非授权可入优先级高于插件优先级</span>
+              </div>
+              <button onClick={handleAdd} style={{padding: '8px 16px', borderRadius: 8, background: '#3b82f6', color: 'white', border: 'none', fontSize: 14, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8}}>
+                + 新增规则
+              </button>
+            </div>
+            {/* 启用提示条 */}
+            {unauthorizedPriority && (
+              <div style={{marginTop: 12, padding: '10px 14px', borderRadius: 8, background: '#fef9c3', border: '1px solid #fde047', display: 'flex', alignItems: 'flex-start', gap: 10}}>
+                <svg style={{width: 18, height: 18, color: '#ca8a04', flexShrink: 0, marginTop: 1}} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+                <p style={{fontSize: 13, color: '#92400e', margin: 0, lineHeight: 1.6}}>
+                  非授权可入权限将高于本页所有规则配置，请同时启用非授权车辆鉴权和允许入场。
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Table */}
+          <div style={{overflowX: 'auto'}}>
+            <table style={{width: '100%', borderCollapse: 'collapse'}}>
+              <thead>
+                <tr style={{background: '#f9fafb'}}>
+                  <th style={{padding: '14px 16px', textAlign: 'left', fontSize: 12, fontWeight: 500, color: '#6b7280'}}>序号</th>
+                  <th style={{padding: '14px 16px', textAlign: 'left', fontSize: 12, fontWeight: 500, color: '#6b7280'}}>车场</th>
+                  <th style={{padding: '14px 16px', textAlign: 'left', fontSize: 12, fontWeight: 500, color: '#6b7280'}}>通道</th>
+                  <th style={{padding: '14px 16px', textAlign: 'left', fontSize: 12, fontWeight: 500, color: '#6b7280'}}>车型</th>
+                  <th style={{padding: '14px 16px', textAlign: 'left', fontSize: 12, fontWeight: 500, color: '#6b7280'}}>车辆身份</th>
+                  <th style={{padding: '14px 16px', textAlign: 'left', fontSize: 12, fontWeight: 500, color: '#6b7280'}}>车牌颜色</th>
+                  <th style={{padding: '14px 16px', textAlign: 'left', fontSize: 12, fontWeight: 500, color: '#6b7280'}}>进出时段</th>
+                  <th style={{padding: '14px 16px', textAlign: 'left', fontSize: 12, fontWeight: 500, color: '#6b7280'}}>开闸方式</th>
+                  <th style={{padding: '14px 16px', textAlign: 'left', fontSize: 12, fontWeight: 500, color: '#6b7280'}}>状态</th>
+                  <th style={{padding: '14px 16px', textAlign: 'left', fontSize: 12, fontWeight: 500, color: '#6b7280'}}>操作</th>
+                </tr>
+              </thead>
+              <tbody style={{borderTop: '1px solid #f3f4f6'}}>
+                {rules.map((rule, idx) => (
+                  <tr key={rule.id} style={{borderTop: '1px solid #f3f4f6'}}>
+                    <td style={{padding: '14px 16px', fontSize: 14, color: '#9ca3af'}}>{idx + 1}</td>
+                    <td style={{padding: '14px 16px', fontSize: 14, fontWeight: 500, color: '#111827'}}>{rule.parkingName}</td>
+                    <td style={{padding: '14px 16px', maxWidth: 180}}>
+                      <div style={{display: 'flex', flexWrap: 'wrap', gap: 4}}>
+                        {rule.channels.slice(0, 2).map(ch => (
+                          <span key={ch} style={{padding: '2px 6px', borderRadius: 4, fontSize: 11, background: '#e6f4ff', color: '#1677ff'}}>{ch}</span>
+                        ))}
+                        {rule.channels.length > 2 && (
+                          <span style={{padding: '2px 6px', borderRadius: 4, fontSize: 11, background: '#1677ff', color: 'white'}}>+{rule.channels.length - 2}</span>
+                        )}
+                      </div>
+                    </td>
+                    <td style={{padding: '14px 16px'}}>
+                      <span style={{padding: '2px 8px', borderRadius: 4, fontSize: 12, background: '#f3f4f6', color: '#374151'}}>{rule.vehicleType}</span>
+                    </td>
+                    <td style={{padding: '14px 16px', maxWidth: 180}}>
+                      <div style={{display: 'flex', flexWrap: 'wrap', gap: 4}}>
+                        {rule.vehicleIdentity.map(id => (
+                          <span key={id} style={{padding: '2px 6px', borderRadius: 4, fontSize: 12, background: '#eff6ff', color: '#2563eb'}}>{id}</span>
+                        ))}
+                      </div>
+                    </td>
+                    <td style={{padding: '14px 16px'}}>
+                      {rule.vehicleType === '非机动车' ? (
+                        <span style={{fontSize: 12, color: '#9ca3af'}}>-</span>
+                      ) : (
+                        <div style={{display: 'flex', flexWrap: 'wrap', gap: 4}}>
+                          {rule.colors.map(c => {
+                            const colorMap = {'全部': '#94A3B8', '蓝': '#4080FF', '绿': '#00B42A', '黄': '#FADC19', '黄绿': '#8BC34A', '白': '#E5E6EB', '黑': '#1D2129', '特殊': '#FF7D00'};
+                            return <span key={c} style={{padding: '2px 6px', borderRadius: 4, fontSize: 11, background: colorMap[c] || '#94A3B8', color: ['白', '黄'].includes(c) ? '#333' : 'white'}}>{c}</span>;
+                          })}
+                        </div>
+                      )}
+                    </td>
+                    <td style={{padding: '14px 16px', fontSize: 12, color: '#6b7280', maxWidth: 180}}>{formatTimeSlots(rule.timeSlots)}</td>
+                    <td style={{padding: '14px 16px'}}>
+                      <span style={{padding: '2px 8px', borderRadius: 4, fontSize: 12, fontWeight: 500,
+                        background: rule.gateAction === '自动' ? '#f0fdf4' : rule.gateAction === '确认' ? '#fef9c3' : '#fef2f2',
+                        color: rule.gateAction === '自动' ? '#16a34a' : rule.gateAction === '确认' ? '#ca8a04' : '#dc2626'}}>
+                        {rule.gateAction}
+                      </span>
+                    </td>
+                    <td style={{padding: '14px 16px'}}>
+                      <div onClick={() => handleToggle(rule)}
+                        style={{width: 44, height: 24, borderRadius: 12, background: rule.enabled ? '#22c55e' : '#d1d5db', position: 'relative', cursor: 'pointer'}}>
+                        <span style={{width: 20, height: 20, borderRadius: '50%', background: 'white', position: 'absolute', top: 2, left: rule.enabled ? 24 : 2, transition: 'left 0.2s', boxShadow: '0 1px 3px rgba(0,0,0,0.1)'}}></span>
+                      </div>
+                    </td>
+                    <td style={{padding: '14px 16px'}}>
+                      <button onClick={() => handleEdit(rule)} style={{fontSize: 14, color: '#3b82f6', marginRight: 16, cursor: 'pointer', background: 'none', border: 'none'}}>编辑</button>
+                      <button onClick={() => setDeleteTarget(rule)} style={{fontSize: 14, color: '#ef4444', cursor: 'pointer', background: 'none', border: 'none'}}>删除</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div style={{padding: '16px 24px', borderTop: '1px solid #f3f4f6', background: '#f9fafb'}}>
+            <p style={{fontSize: 14, color: '#6b7280', margin: 0}}>共 <span style={{fontWeight: 600, color: '#111827'}}>{rules.length}</span> 条规则</p>
+          </div>
+        </div>
+      </div>
+
+      <RuleFormModal open={formOpen} onClose={() => setFormOpen(false)} onSave={handleSave} editingRule={editingRule} />
+      <ConfirmDialog
+        open={!!deleteTarget}
+        title="确认删除"
+        message={`确定要删除规则"${deleteTarget?.parkingName || ''} - ${deleteTarget?.vehicleIdentity?.[0] || ''}"吗？删除后不可恢复。`}
+        onConfirm={handleDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
+      {toast && <Toast {...toast} onClose={() => setToast(null)} />}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
